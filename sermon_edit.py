@@ -260,8 +260,13 @@ def stage_transcribe(wav16: Path, d: Path, model_name: str, force=False):
     from faster_whisper import WhisperModel
 
     print(f"  transcribe (model={model_name}) ...", flush=True)
+    # if the model is already cached, never touch the network (HF checks hang)
+    hf_root = Path(os.environ.get("HF_HOME",
+                                  str(Path.home() / ".cache" / "huggingface")))
+    cached = (hf_root / "hub" / f"models--Systran--faster-whisper-{model_name}").exists()
     model = WhisperModel(model_name, device="cpu", compute_type="int8",
-                         cpu_threads=os.cpu_count() or 8)
+                         cpu_threads=os.cpu_count() or 8,
+                         local_files_only=cached)
     w = wave.open(str(wav16), "rb")
     sr = w.getframerate()
     total = w.getnframes()
@@ -941,12 +946,13 @@ def download_embed_model():
     }
     for name, url in files.items():
         dst = mdir / name
-        if dst.exists() and dst.stat().st_size > 1000:
+        if dst.exists() and dst.stat().st_size > 50:
             continue
         print(f"  downloading {name} ...", flush=True)
         for attempt in range(6):
             r = subprocess.run(["curl", "-sL", "-C", "-", "--retry", "5",
-                                "--retry-delay", "2", "-o", str(dst), url])
+                                "--retry-delay", "2", "--connect-timeout", "10",
+                                "--max-time", "180", "-o", str(dst), url])
             if r.returncode == 0 and dst.exists() and dst.stat().st_size > 1000:
                 break
             time.sleep(2)
